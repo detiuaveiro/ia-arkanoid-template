@@ -24,6 +24,8 @@ permissions:
 
 jobs:
   check:
+    # the course repository and the template have no student.py: only group repositories are checked
+    if: github.repository != 'detiuaveiro/ia-arkanoid' && github.repository != 'detiuaveiro/ia-arkanoid-template'
     runs-on: self-hosted
     timeout-minutes: 8
     steps:
@@ -35,4 +37,10 @@ jobs:
       - name: Check the submission
         env:
           FINAL: ${{ inputs.final && '--final' || '' }}
-        run: '"$RUNNER_TEMP/venv/bin/python" tools/check_submission.py --run $FINAL'
+        shell: bash  # pipefail: the job fails when the check fails, not when tee succeeds
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          "$RUNNER_TEMP/venv/bin/python" tools/check_submission.py --run $FINAL | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $status
