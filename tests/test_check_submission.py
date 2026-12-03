@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from tools.check_submission import (
+    check_identification,
     check_repo,
     check_source,
     declared_libraries,
@@ -14,12 +15,13 @@ from tools.check_submission import (
 )
 
 PYPROJECT = "dependencies = [\n" + '    "numpy>=2.0.0",\n    "websockets>=16.0",\n' + '    "pygame>=2.5.0",\n]\n'
+TABLE = "| Name | Mechanographic number |\n|---|---:|\n| Ana A | 11111 |\n| Rui B | 22222 |\n| Eva C | 33333 |\n"
 
 
 def make_repo(root: Path, student: str, where: str = "student.py") -> Path:
     (root / "agents").mkdir()
     (root / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
-    (root / "README.md").write_text("Members: 11111 22222 33333", encoding="utf-8")
+    (root / "README.md").write_text(TABLE, encoding="utf-8")
     (root / where).write_text(student, encoding="utf-8")
     return root
 
@@ -35,6 +37,20 @@ class CheckSubmissionTests(unittest.TestCase):
             root = make_repo(Path(d), "x = 1")
             (root / "agents" / "student.py").write_text("y = 2", encoding="utf-8")
             self.assertEqual(find_student(root), root / "agents" / "student.py")
+
+    def test_identification_table(self) -> None:
+        header = "| Nome | N.º mecanográfico |\n|---|---|\n"
+        cases = {
+            TABLE: [],
+            "Members: 11111 22222 33333": ["ERROR"],
+            header + "|  |  |\n": ["ERROR"],
+            header + "| Ana A | 11111 |\n| Rui B |  |\n": ["ERROR"],
+            header + "| Ana A | 11111 |\n": ["WARN"],
+        }
+        for text, levels in cases.items():
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d) / "README.md").write_text(text, encoding="utf-8")
+                self.assertEqual([lv for lv, _ in check_identification(Path(d))], levels, text)
 
     def test_ready_repo(self) -> None:
         with tempfile.TemporaryDirectory() as d:

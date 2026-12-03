@@ -2,8 +2,8 @@
 
     python tools/check_submission.py [REPO] [--final] [--run] [--json]
 
-Errors (exit 1): no student.py, syntax error, library not in pyproject.toml, forbidden call.
-Warnings: README without three student numbers, edited game files, no --name option, no presentation.pdf (--final).
+Errors (exit 1): README identification table missing or not filled in, no student.py, syntax error, library not in pyproject.toml, forbidden call.
+Warnings: fewer than three members in the table, edited game files, no --name option, no presentation.pdf (--final).
 `--run` starts the real server and the agent for a few seconds (smoke test). Standard library only (Python 3.10+).
 """
 
@@ -61,6 +61,40 @@ def local_modules(repo: Path) -> set[str]:
     for base in (repo, repo / "agents"):
         names |= {p.stem for p in base.glob("*.py")} | {p.name for p in base.iterdir() if (p / "__init__.py").is_file()}
     return names
+
+
+def check_identification(repo: Path) -> list[tuple[str, str]]:
+    """The README table of group members: a name column and a mechanographic number column, filled in."""
+    readme = repo / "README.md"
+    text = readme.read_text(encoding="utf-8", errors="ignore") if readme.is_file() else ""
+    columns: tuple[int, int] | None = None
+    found = False
+    complete, incomplete = 0, 0
+    for line in re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines():
+        if not line.strip().startswith("|"):
+            columns = None
+            continue
+        cells = [c.strip(" *_`") for c in line.strip().strip("|").split("|")]
+        if columns is None:
+            name = next((i for i, c in enumerate(cells) if re.search(r"\b(name|nome)\b", c, re.I)), None)
+            number = next((i for i, c in enumerate(cells) if re.search(r"mec|number|n[uú]mero|n\.?\s?º", c, re.I)), None)
+            if name is not None and number is not None and name != number:
+                columns, found = (name, number), True
+            continue
+        if all(re.fullmatch(r":?-*:?", c) for c in cells):
+            continue
+        name_cell, number_cell = (cells[i] if i < len(cells) else "" for i in columns)
+        if re.search(r"[^\W\d_]{2}", name_cell) and re.fullmatch(r"\d{5,6}", number_cell):
+            complete += 1
+        else:
+            incomplete += 1
+    if not found:
+        return [("ERROR", "README.md has no identification table (columns: Name, Mechanographic number)")]
+    if incomplete or not complete:
+        return [("ERROR", "README.md identification table is not filled in (a name and a 5-6 digit number per row)")]
+    if complete < 3:
+        return [("WARN", f"README.md identification table lists {complete} of the three group members")]
+    return []
 
 
 def check_source(
@@ -124,7 +158,8 @@ def check_repo(repo: Path, final: bool = False) -> list[tuple[str, str]]:
     """All static findings of a repository."""
     student = find_student(repo)
     if student is None:
-        return [("ERROR", "no student.py (put it in the repository root or in agents/)")]
+        missing = ("ERROR", "no student.py (put it in the repository root or in agents/)")
+        return [missing, *check_identification(repo)]
     out = [("INFO", f"agent file: {student.relative_to(repo)}")]
     if student.parent == repo:
         out.append(("WARN", "student.py should live in agents/ (the announced rule); the root is accepted for now"))
@@ -143,12 +178,7 @@ def check_repo(repo: Path, final: bool = False) -> list[tuple[str, str]]:
                 "put everything the agent needs into student.py, or it is evaluated in a second pass",
             )
         )
-    readme = repo / "README.md"
-    numbers = (
-        re.findall(r"\b\d{5,6}\b", readme.read_text(encoding="utf-8", errors="ignore")) if readme.is_file() else []
-    )
-    if len(set(numbers)) < 3:
-        out.append(("WARN", "README.md should list the three group members with their mechanographic numbers"))
+    out += check_identification(repo)
     if MANIFEST.is_file():
         official = json.loads(MANIFEST.read_text(encoding="utf-8"))
         mine = file_hashes(repo)
@@ -223,7 +253,7 @@ def main() -> None:
         MANIFEST.write_text(json.dumps(file_hashes(repo), indent=1, sort_keys=True) + "\n", encoding="utf-8")
         return
     findings = check_repo(repo, a.final)
-    if a.run and not any(level == "ERROR" for level, _ in findings):
+    if a.run and not any(level == "ERROR" and not text.startswith("README") for level, text in findings):
         findings += smoke_run(repo)
     if a.json:
         print(json.dumps([{"level": lv, "message": m} for lv, m in findings], indent=1))

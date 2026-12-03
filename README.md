@@ -4,6 +4,18 @@ Arkanoid variant with JSON maps for training and evaluating AI agents, built on 
 
 ---
 
+## Group Members
+
+<!-- Fill in one row per member; the check-submission action fails while a row is empty. -->
+
+| Name | Mechanographic number |
+|---|---:|
+|  |  |
+|  |  |
+|  |  |
+
+---
+
 ## Architecture & Features
 
 1. **Backend Simulation Engine (`server/logic.py`)**:
@@ -115,7 +127,7 @@ Manual agent controls: `A` / Left Arrow = West, `D` / Right Arrow = East, `Q` = 
 
 Anti-loop rule: if the ball does not touch the paddle or a breakable brick for `game.stall_time` seconds (`config.json`, default 30, `0` disables), every bounce off a wall, the ceiling or a metal brick is turned by a random angle of at most `game.stall_nudge_deg` degrees (default 2), so no layout can hold the ball in an endless orbit. The angle comes from the game's own generator: seeded games stay reproducible.
 
-Submission check: `python tools/check_submission.py [--run] [--final]` tells whether the repository is ready (student.py in `agents/`, only the libraries of `pyproject.toml`, README with the three student numbers, agent connects). The `check-submission` workflow runs it on the DETI self-hosted runners.
+Submission check: `python tools/check_submission.py [--run] [--final]` tells whether the repository is ready (student.py in `agents/`, only the libraries of `pyproject.toml`, the identification table of this README filled in, agent connects). The `check-submission` workflow runs it on the DETI self-hosted runners.
 
 Examples:
 
