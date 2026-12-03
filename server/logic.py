@@ -8,6 +8,15 @@ from typing import Any
 
 import numpy as np
 
+from consts import (
+    MAX_BALLS,
+    MULTIBALL_SPREAD_DEG,
+    POWER_BALL_DURATION,
+    POWERUP_FALL_SPEED,
+    POWERUP_HEIGHT,
+    POWERUP_TYPES,
+    POWERUP_WIDTH,
+)
 from server.config import AppConfig, load_config, load_map_file
 from server.highscores import HighScoreManager
 
@@ -26,6 +35,7 @@ class Brick:
         health: int = 1,
         indestructible: bool = False,
         points: int = 50,
+        powerup: str | None = None,
     ) -> None:
         self.index = index
         self.x = x
@@ -37,6 +47,7 @@ class Brick:
         self.max_health = health
         self.indestructible = indestructible
         self.points = 0 if indestructible else points  # never breaks, so never scores (whatever the config says)
+        self.powerup = powerup  # None, "multiball" or "power_ball": released when this brick is destroyed
         self.active = True
         self._dict_cache: dict[str, Any] | None = None
 
@@ -133,6 +144,7 @@ class Brick:
             "indestructible": self.indestructible,
             "active": self.active,
             "points": self.points,
+            "powerup": self.powerup,
         }
 
 
@@ -176,6 +188,15 @@ class Arkanoid:
         self.ball_y: float = 0.0
         self.ball_vx: float = 0.0
         self.ball_vy: float = 0.0
+        self.since_progress: float = 0.0  # s since the ball last touched the paddle or a breakable brick
+        # Power-ups: the ball above is the main ball; `extra_balls` hold the others ({x, y, vx, vy, power}).
+        self.ball_power: bool = False  # the main ball is a power ball (breaks any normal brick, never bounces off it)
+        self.power_left: float = 0.0  # s of game time left to the power ball
+        self.extra_balls: list[dict[str, Any]] = []
+        self.powerups: list[dict[str, Any]] = []  # {id, type, state, x, y, brick} of the current level
+        self._stepping_extra = False
+        self._extra_lost = False
+        self._epoch = 0  # grows whenever the balls are reset (life lost, level cleared)
 
         self.lives = self.config.game.lives
         self.score = 0
@@ -384,6 +405,12 @@ class Arkanoid:
             else:
                 x = float(x_val)
                 y = float(y_val)
+            powerup = b_info.get("powerup")
+            if powerup is not None:
+                if powerup not in POWERUP_TYPES:
+                    raise ValueError(f"brick {idx}: unknown power-up {powerup!r} (use one of {POWERUP_TYPES})")
+                if indestructible:
+                    raise ValueError(f"brick {idx}: a metal (indestructible) brick cannot hold a power-up")
             width = float(b_info.get("width", b_width))
             height = float(b_info.get("height", b_height))
 
@@ -397,6 +424,7 @@ class Arkanoid:
                 health=health,
                 indestructible=indestructible,
                 points=points,
+                powerup=powerup,
             )
             self.bricks.append(brick)
             data.append(
@@ -412,6 +440,11 @@ class Arkanoid:
                 ]
             )
 
+        self.powerups = [
+            {"id": n, "type": b.powerup, "state": "inside_brick", "x": b.x + b.width / 2.0, "y": b.y + b.height / 2.0,
+             "brick": b.index}
+            for n, b in enumerate(b for b in self.bricks if b.powerup is not None)
+        ]
         if data:
             self.brick_array = np.array(data, dtype=np.float32)
         else:
@@ -461,6 +494,14 @@ class Arkanoid:
         """Position the ball directly above the paddle center and launch with slight random slant."""
         self.ball_x = self.paddle_x + self.paddle_width / 2.0
         self.ball_y = self.paddle_y - self.ball_radius - 2.0
+        self.since_progress = 0.0
+        self.ball_power = False
+        self.power_left = 0.0
+        self.extra_balls = []
+        self._epoch += 1
+        for item in self.powerups:  # a falling power-up is lost with the ball (life lost or new level)
+            if item["state"] == "falling":
+                item["state"] = "lost"
 
         # Initial launch angle between -30 and +30 degrees
         angle = float(self.rng.uniform(-math.pi / 6.0, math.pi / 6.0))
@@ -481,7 +522,16 @@ class Arkanoid:
             )
 
     def _handle_bottom_miss(self) -> None:
-        """Handle ball falling below arena floor."""
+        """Handle a ball falling below the arena floor: a life is lost only when it was the last ball."""
+        if self._stepping_extra:
+            self._extra_lost = True
+            return
+        if self.extra_balls:  # another ball is still in play: it becomes the main ball
+            nxt = self.extra_balls.pop(0)
+            self.ball_x, self.ball_y = float(nxt["x"]), float(nxt["y"])
+            self.ball_vx, self.ball_vy = float(nxt["vx"]), float(nxt["vy"])
+            self.ball_power = bool(nxt["power"])
+            return
         self.lives -= 1
         if self.lives <= 0:
             self.game_over = True
@@ -525,8 +575,26 @@ class Arkanoid:
         relative_x = float(self.ball_x - self.paddle_x)
         relative_x = float(max(0.0, min(float(self.paddle_width), relative_x)))
         bounce_angle = self._calculate_paddle_bounce_angle(relative_x)
+        self.since_progress = 0.0
         self.ball_vx = float(self.ball_speed * math.sin(bounce_angle))
         self.ball_vy = float(-self.ball_speed * math.cos(bounce_angle))
+
+    def _nudge_if_stalled(self) -> None:
+        """Turn the ball by a small random angle when it has been bouncing for too long without progress.
+
+        Some brick layouts hold the ball in a (near) periodic orbit among walls, ceiling and metal bricks that never
+        comes back to the paddle, which no agent can break. The turn keeps the speed and the direction of travel of
+        the bounce (a turn that would reverse a component is skipped), so normal play is not affected.
+        """
+        rules = self.config.game
+        if rules.stall_time <= 0.0 or self.since_progress < rules.stall_time or rules.stall_nudge_deg <= 0.0:
+            return
+        turn = math.radians(float(self.rng.uniform(-rules.stall_nudge_deg, rules.stall_nudge_deg)))
+        vx = self.ball_vx * math.cos(turn) - self.ball_vy * math.sin(turn)
+        vy = self.ball_vx * math.sin(turn) + self.ball_vy * math.cos(turn)
+        if vx * self.ball_vx < 0.0 or vy * self.ball_vy < 0.0:
+            return
+        self.ball_vx, self.ball_vy = float(vx), float(vy)
 
     def _find_earliest_brick_collision(
         self, bx: float, by: float, dx: float, dy: float, max_t: float
@@ -641,6 +709,11 @@ class Arkanoid:
                 self.ball_vx = float((self.ball_vx / spd) * self.ball_speed)
                 self.ball_vy = float((self.ball_vy / spd) * self.ball_speed)
 
+        if brick.indestructible:
+            self._nudge_if_stalled()
+        else:
+            self.since_progress = 0.0
+
         r = self.ball_radius
         if abs(hit_nx) > 0.5:
             self.ball_x = float(
@@ -658,6 +731,7 @@ class Arkanoid:
         if brick.hit():
             self.brick_array[brick.index, 4] = 0.0
             self.score += brick.points
+            self._release_powerup(brick)
         elif not brick.indestructible:
             self.brick_array[brick.index, 7] = float(brick.health)
 
@@ -665,6 +739,95 @@ class Arkanoid:
             self.high_score = self.score
 
         self._check_level_progression()
+
+    def _release_powerup(self, brick: Brick) -> None:
+        """The brick was destroyed: its power-up starts to fall in a straight line from the brick centre."""
+        for item in self.powerups:
+            if item["brick"] == brick.index and item["state"] == "inside_brick":
+                item["state"] = "falling"
+                item["x"] = brick.x + brick.width / 2.0
+                item["y"] = brick.y + brick.height / 2.0
+
+    def _power_brick_hit(self, brick: Brick) -> None:
+        """A power ball breaks a normal brick with a single touch (whatever its health) and keeps going."""
+        self.since_progress = 0.0
+        brick.health = 1
+        brick.hit()
+        self.brick_array[brick.index, 4] = 0.0
+        self.score += brick.points
+        if self.score > self.high_score:
+            self.high_score = self.score
+        self._release_powerup(brick)
+        self._check_level_progression()
+
+    def _apply_powerup(self, kind: str) -> None:
+        """The paddle caught a power-up."""
+        if kind == "power_ball":
+            self.ball_power = True
+            self.power_left = POWER_BALL_DURATION  # catching another one restarts the time
+            for ball in self.extra_balls:
+                ball["power"] = True
+        elif kind == "multiball":
+            main = {"x": self.ball_x, "y": self.ball_y, "vx": self.ball_vx, "vy": self.ball_vy,
+                    "power": self.ball_power}
+            balls = [main, *self.extra_balls]
+            low = max(balls, key=lambda b: b["y"])  # the ball closest to the paddle divides into three
+            if len(balls) + 2 > MAX_BALLS:
+                return
+            for sign in (-1.0, 1.0):
+                turn = math.radians(sign * MULTIBALL_SPREAD_DEG)
+                self.extra_balls.append({
+                    "x": low["x"], "y": low["y"], "power": low["power"],
+                    "vx": float(low["vx"] * math.cos(turn) - low["vy"] * math.sin(turn)),
+                    "vy": float(low["vx"] * math.sin(turn) + low["vy"] * math.cos(turn)),
+                })
+
+    def _step_powerups(self, dt: float) -> None:
+        """Move the falling power-ups straight down; the paddle catches them, the floor loses them."""
+        for item in self.powerups:
+            if item["state"] != "falling":
+                continue
+            item["y"] += POWERUP_FALL_SPEED * dt
+            half_w, half_h = POWERUP_WIDTH / 2.0, POWERUP_HEIGHT / 2.0
+            on_paddle = item["y"] + half_h >= self.paddle_y and item["y"] - half_h <= self.paddle_y + self.paddle_height
+            if on_paddle and self.paddle_x - half_w <= item["x"] <= self.paddle_x + self.paddle_width + half_w:
+                item["state"] = "consumed"
+                self._apply_powerup(str(item["type"]))
+            elif item["y"] - half_h > self.height:
+                item["state"] = "lost"
+
+    def _step_power_time(self, dt: float) -> None:
+        """Count down the power ball; when the time is over every ball is a normal ball again."""
+        if self.power_left <= 0.0:
+            return
+        self.power_left = max(0.0, self.power_left - dt)
+        if self.power_left <= 1e-9:
+            self.power_left = 0.0
+            self.ball_power = False
+            for ball in self.extra_balls:
+                ball["power"] = False
+
+    def _step_extra_balls(self, dt: float) -> None:
+        """Advance every extra ball by running the single-ball physics on it (swapped in as the main ball)."""
+        for ball in list(self.extra_balls):
+            if ball not in self.extra_balls:
+                continue
+            saved = (self.ball_x, self.ball_y, self.ball_vx, self.ball_vy, self.ball_power)
+            epoch = self._epoch
+            self.ball_x, self.ball_y, self.ball_vx, self.ball_vy = ball["x"], ball["y"], ball["vx"], ball["vy"]
+            self.ball_power = bool(ball["power"])
+            self._stepping_extra, self._extra_lost = True, False
+            try:
+                self._advance(dt)
+            finally:
+                self._stepping_extra = False
+            if self._epoch != epoch or self.game_over or self.game_won:
+                return  # a level was cleared or the game ended meanwhile: the balls were reset already
+            if self._extra_lost:
+                self.extra_balls.remove(ball)
+            else:
+                ball.update(x=self.ball_x, y=self.ball_y, vx=self.ball_vx, vy=self.ball_vy, power=self.ball_power)
+            self.ball_x, self.ball_y, self.ball_vx, self.ball_vy, self.ball_power = saved
 
     def _check_level_progression(self) -> None:
         """Transition to next level when all destructible bricks are eliminated."""
@@ -708,6 +871,7 @@ class Arkanoid:
 
         self.elapsed_time += dt
         self.level_elapsed += dt
+        self.since_progress += dt
         if self.score > self.high_score:
             self.high_score = self.score
         if self.avg_norm_score > self.high_score_normalized:
@@ -716,6 +880,17 @@ class Arkanoid:
         if len(self._last_query_id) != len(self.bricks):
             self.build_spatial_grid()
 
+        self._advance(dt)
+        if self.game_over or self.game_won:
+            return
+        if self.extra_balls:
+            self._step_extra_balls(min(dt, 0.1))
+        if self.powerups:
+            self._step_power_time(min(dt, 0.1))
+            self._step_powerups(dt)
+
+    def _advance(self, dt: float) -> None:
+        """Move the current (main) ball for dt seconds, resolving every collision on the way."""
         remaining_time = min(dt, 0.1)
         max_bounces = 5
 
@@ -813,12 +988,16 @@ class Arkanoid:
             elif hit_kind == "ceiling":
                 self.ball_y = self.ceiling_y + r
                 self.ball_vy = abs(self.ball_vy)
+            self._nudge_if_stalled()
             return max(dt * earliest_t, 1e-6)
 
         if hit_kind == "brick" and hit_brick is not None:
             self.ball_x = float(bx + dx * earliest_t)
             self.ball_y = float(by + dy * earliest_t)
-            self._handle_brick_hit(hit_brick, hit_nx, hit_ny)
+            if self.ball_power and not hit_brick.indestructible:
+                self._power_brick_hit(hit_brick)  # passes through: no bounce
+            else:
+                self._handle_brick_hit(hit_brick, hit_nx, hit_ny)
             return max(dt * earliest_t, 1e-6)
 
         return dt
@@ -845,6 +1024,13 @@ class Arkanoid:
             "ball_vy": self.ball_vy,
             "ball_radius": self.ball_radius,
             "ball_speed": self.ball_speed,
+            "ball_power": self.ball_power,
+            "ball_power_left": self.power_left,
+            "balls": [
+                {"x": self.ball_x, "y": self.ball_y, "vx": self.ball_vx, "vy": self.ball_vy, "power": self.ball_power},
+                *({k: b[k] for k in ("x", "y", "vx", "vy", "power")} for b in self.extra_balls),
+            ],
+            "powerups": [dict(item) for item in self.powerups],
             "gravity": 0.0,
             "lives": self.lives,
             "score": self.score,

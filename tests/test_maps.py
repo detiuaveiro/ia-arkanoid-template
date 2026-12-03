@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from collections import deque
 
-from server.config import load_config
+from consts import GRID_COLS, GRID_ROWS
+from server.config import load_config, load_map_file
 
 STEP = 4.0
 
@@ -16,8 +17,7 @@ STEP = 4.0
 def unreachable_bricks(map_path: str) -> list[tuple[float, float]]:
     """Iteratively 'destroy' every brick the ball can touch; return the destructible ones never reached."""
     cfg = load_config()
-    with open(map_path, encoding="utf-8") as f:
-        bricks = json.load(f)["bricks"]
+    bricks = load_map_file(map_path)["bricks"]  # grid maps (row/col) are converted to x/y like the server does
     r = cfg.ball.radius
     w, h = cfg.bricks.width, cfg.bricks.height
     x0, x1 = r, cfg.screen.width - r
@@ -62,6 +62,14 @@ def unreachable_bricks(map_path: str) -> list[tuple[float, float]]:
 
 
 class TestMaps(unittest.TestCase):
+    def test_grid_maps_fit_the_level_designer_grid(self) -> None:
+        for path in glob.glob("maps/*.json"):
+            with open(path, encoding="utf-8") as f:
+                for brick in json.load(f)["bricks"]:
+                    if "row" in brick:
+                        self.assertLess(brick["row"], GRID_ROWS, path)
+                        self.assertLess(brick["col"], GRID_COLS, path)
+
     def test_all_destructible_bricks_reachable(self) -> None:
         maps = sorted(glob.glob("maps/*.json"))
         self.assertTrue(maps)

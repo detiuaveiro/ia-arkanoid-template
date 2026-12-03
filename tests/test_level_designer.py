@@ -11,6 +11,7 @@ from unittest import mock
 
 import pygame
 
+from consts import GRID_ROWS
 from server.config import load_map_file
 from tools import level_designer as ld
 
@@ -28,6 +29,12 @@ def _run_main(*argv: str) -> tuple[int, str]:
 
 
 class TestOfficialMaps(unittest.TestCase):
+    def test_rows_beyond_the_grid_are_rejected(self) -> None:
+        inside = {"bricks": [{"row": GRID_ROWS - 1, "col": 0, "type": "red"}]}
+        below = {"bricks": [{"row": GRID_ROWS, "col": 0, "type": "red"}]}
+        self.assertEqual(ld.validate_grid(inside), [])
+        self.assertEqual(len(ld.validate_grid(below)), 1)
+
     def test_convert_keeps_every_brick_position(self) -> None:
         """Converting an official map must not move or drop any brick."""
         for n in (1, 2, 3):
@@ -153,6 +160,59 @@ class TestGui(unittest.TestCase):
             with open(out, encoding="utf-8") as f:
                 saved = json.load(f)
             self.assertEqual(saved["bricks"], [])
+
+
+class TestPowerupEditing(unittest.TestCase):
+    def test_convert_keeps_power_ups(self) -> None:
+        legacy = {"name": "p", "bricks": [{"x": 35.0, "y": 120.0, "type": "red", "powerup": "multiball"}]}
+        grid = ld.convert_map_to_grid(legacy)
+        self.assertEqual(grid["bricks"][0]["powerup"], "multiball")
+
+    def test_validate_powerups(self) -> None:
+        good = {"bricks": [{"row": 0, "col": 0, "type": "red", "powerup": "power_ball"}]}
+        self.assertEqual(ld.validate_powerups(good), [])
+        bad = {"bricks": [{"row": 0, "col": 0, "type": "metal", "powerup": "multiball"},
+                          {"row": 0, "col": 1, "type": "red", "powerup": "laser"},
+                          {"row": 0, "col": 1, "type": "red", "powerup": "multiball"}]}
+        self.assertEqual(len(ld.validate_powerups(bad)), 3)
+
+    def test_toggle_powerup_cycles_and_refuses_metal(self) -> None:
+        cells: list[list[str | None]] = [["red", "metal", None]]
+        holds: dict[tuple[int, int], str] = {}
+        ld.toggle_powerup(cells, holds, (0, 0), "multiball")
+        self.assertEqual(holds, {(0, 0): "multiball"})
+        ld.toggle_powerup(cells, holds, (0, 0), "power_ball")
+        self.assertEqual(holds, {(0, 0): "power_ball"})
+        ld.toggle_powerup(cells, holds, (0, 0), "power_ball")
+        self.assertEqual(holds, {})
+        ld.toggle_powerup(cells, holds, (0, 1), "multiball")
+        ld.toggle_powerup(cells, holds, (0, 2), "multiball")
+        ld.toggle_powerup(cells, holds, None, "multiball")
+        self.assertEqual(holds, {})
+        brick = ld.cells_to_bricks(cells, {(0, 0): "multiball"})[0]
+        self.assertEqual(brick, {"row": 0, "col": 0, "type": "red", "powerup": "multiball"})
+
+    def test_gui_toggle_saves_and_reloads_the_power_up(self) -> None:
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "p.json")
+            events = [[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_1)],
+                      [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1)],
+                      [pygame.event.Event(pygame.MOUSEBUTTONUP, button=1)],
+                      [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_u)],
+                      [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_s)],
+                      [pygame.event.Event(pygame.QUIT)]]
+            with (
+                mock.patch("pygame.event.get", side_effect=events),
+                mock.patch("pygame.mouse.get_pos", return_value=(40, 125)),
+            ):
+                ld.run_gui(output_path=out, initial_map=None)
+            with open(out, encoding="utf-8") as f:
+                saved = json.load(f)
+            self.assertEqual(saved["bricks"], [{"row": 0, "col": 0, "type": "red", "powerup": "multiball"}])
+            os.environ["SDL_VIDEODRIVER"] = "dummy"
+            with mock.patch("pygame.event.get", side_effect=[[pygame.event.Event(pygame.QUIT)]]):
+                ld.run_gui(output_path=os.path.join(tmp, "q.json"), initial_map=out)
 
 
 if __name__ == "__main__":
