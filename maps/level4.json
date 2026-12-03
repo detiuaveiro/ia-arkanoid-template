@@ -1,0 +1,265 @@
+{
+  "name": "Eval - Staircase",
+  "grid": {
+    "cols": 9,
+    "rows": 10,
+    "margin_x": 35.0,
+    "margin_y": 120.0,
+    "gap_x": 10.0,
+    "gap_y": 5.0
+  },
+  "brick_width": 50.0,
+  "brick_height": 20.0,
+  "bricks": [
+    {
+      "row": 0,
+      "col": 0,
+      "type": "blue"
+    },
+    {
+      "row": 0,
+      "col": 1,
+      "type": "green"
+    },
+    {
+      "row": 1,
+      "col": 0,
+      "type": "blue"
+    },
+    {
+      "row": 1,
+      "col": 1,
+      "type": "green"
+    },
+    {
+      "row": 1,
+      "col": 2,
+      "type": "blue"
+    },
+    {
+      "row": 2,
+      "col": 0,
+      "type": "blue"
+    },
+    {
+      "row": 2,
+      "col": 1,
+      "type": "green"
+    },
+    {
+      "row": 2,
+      "col": 2,
+      "type": "blue"
+    },
+    {
+      "row": 2,
+      "col": 3,
+      "type": "blue"
+    },
+    {
+      "row": 3,
+      "col": 0,
+      "type": "blue"
+    },
+    {
+      "row": 3,
+      "col": 1,
+      "type": "green"
+    },
+    {
+      "row": 3,
+      "col": 2,
+      "type": "blue"
+    },
+    {
+      "row": 3,
+      "col": 3,
+      "type": "blue"
+    },
+    {
+      "row": 3,
+      "col": 4,
+      "type": "green"
+    },
+    {
+      "row": 4,
+      "col": 0,
+      "type": "blue"
+    },
+    {
+      "row": 4,
+      "col": 1,
+      "type": "green"
+    },
+    {
+      "row": 4,
+      "col": 2,
+      "type": "blue"
+    },
+    {
+      "row": 4,
+      "col": 3,
+      "type": "blue"
+    },
+    {
+      "row": 4,
+      "col": 4,
+      "type": "green"
+    },
+    {
+      "row": 4,
+      "col": 5,
+      "type": "blue"
+    },
+    {
+      "row": 5,
+      "col": 0,
+      "type": "blue"
+    },
+    {
+      "row": 5,
+      "col": 1,
+      "type": "green"
+    },
+    {
+      "row": 5,
+      "col": 2,
+      "type": "blue"
+    },
+    {
+      "row": 5,
+      "col": 3,
+      "type": "blue"
+    },
+    {
+      "row": 5,
+      "col": 4,
+      "type": "green"
+    },
+    {
+      "row": 5,
+      "col": 5,
+      "type": "blue"
+    },
+    {
+      "row": 5,
+      "col": 6,
+      "type": "blue"
+    },
+    {
+      "row": 6,
+      "col": 0,
+      "type": "blue"
+    },
+    {
+      "row": 6,
+      "col": 1,
+      "type": "green"
+    },
+    {
+      "row": 6,
+      "col": 2,
+      "type": "blue"
+    },
+    {
+      "row": 6,
+      "col": 3,
+      "type": "blue"
+    },
+    {
+      "row": 6,
+      "col": 4,
+      "type": "green"
+    },
+    {
+      "row": 6,
+      "col": 5,
+      "type": "blue"
+    },
+    {
+      "row": 6,
+      "col": 6,
+      "type": "blue"
+    },
+    {
+      "row": 6,
+      "col": 7,
+      "type": "green"
+    },
+    {
+      "row": 7,
+      "col": 0,
+      "type": "blue"
+    },
+    {
+      "row": 7,
+      "col": 1,
+      "type": "green"
+    },
+    {
+      "row": 7,
+      "col": 2,
+      "type": "blue"
+    },
+    {
+      "row": 7,
+      "col": 3,
+      "type": "blue"
+    },
+    {
+      "row": 7,
+      "col": 4,
+      "type": "green"
+    },
+    {
+      "row": 7,
+      "col": 5,
+      "type": "blue"
+    },
+    {
+      "row": 7,
+      "col": 6,
+      "type": "blue"
+    },
+    {
+      "row": 7,
+      "col": 7,
+      "type": "green"
+    },
+    {
+      "row": 7,
+      "col": 8,
+      "type": "blue"
+    },
+    {
+      "row": 8,
+      "col": 0,
+      "type": "metal"
+    },
+    {
+      "row": 8,
+      "col": 1,
+      "type": "metal"
+    },
+    {
+      "row": 8,
+      "col": 2,
+      "type": "metal"
+    },
+    {
+      "row": 8,
+      "col": 6,
+      "type": "metal"
+    },
+    {
+      "row": 8,
+      "col": 7,
+      "type": "metal"
+    },
+    {
+      "row": 8,
+      "col": 8,
+      "type": "metal"
+    }
+  ]
+}

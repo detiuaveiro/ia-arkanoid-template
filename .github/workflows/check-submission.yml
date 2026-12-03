@@ -1,0 +1,38 @@
+# Checks that a group repository is ready to submit: student.py in agents/, only the libraries of pyproject.toml,
+# the agent connects to the real server and plays. Same checks locally: python tools/check_submission.py --run
+#
+# COST: `runs-on: self-hosted` = the local DETI runners (no GitHub minutes). Hosted runners (ubuntu-latest) count against the
+# shared plafond of the organisation, which is already exhausted (it breaks classroom50): never change this to a hosted runner.
+name: check-submission
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      final:
+        description: "Final submission (also require presentation.pdf)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: check-submission-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: self-hosted
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the libraries declared in pyproject.toml (isolated venv)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q .
+      - name: Check the submission
+        env:
+          FINAL: ${{ inputs.final && '--final' || '' }}
+        run: '"$RUNNER_TEMP/venv/bin/python" tools/check_submission.py --run $FINAL'

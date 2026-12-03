@@ -11,6 +11,8 @@ from typing import Any
 import pygame
 import websockets
 
+from consts import POWERUP_HEIGHT, POWERUP_WIDTH
+from viewer.powerups import draw_capsule, draw_marked_brick, draw_power_ball
 from viewer.sprites import SpriteManager
 
 logging.basicConfig(
@@ -39,6 +41,7 @@ class ArkanoidViewer:
 
         self.font: pygame.font.Font | None = None
         self.font_large: pygame.font.Font | None = None
+        self.small_font: pygame.font.Font | None = None
         self.screen: pygame.Surface | None = None
         self.clock: pygame.time.Clock | None = None
         self._background: pygame.Surface | None = None
@@ -56,6 +59,7 @@ class ArkanoidViewer:
 
         self.font = pygame.font.SysFont("monospace", 16, bold=True)
         self.font_large = pygame.font.SysFont("monospace", 32, bold=True)
+        self.small_font = pygame.font.SysFont("monospace", 12, bold=True)
         self.sprite_manager = SpriteManager()
 
     async def _network_loop(self) -> None:
@@ -220,6 +224,8 @@ class ArkanoidViewer:
             pygame.display.flip()
             return
 
+        ticks = pygame.time.get_ticks()
+
         # 1. Render HUD
         self.draw_hud(self.screen, state)
 
@@ -233,6 +239,9 @@ class ArkanoidViewer:
             b_type = str(b.get("type", "frost"))
             sprite = self.sprite_manager.get_brick_sprite(b_type, bw, bh)
             self.screen.blit(sprite, (int(round(bx)), int(round(by))))
+            if b.get("powerup"):
+                rect = pygame.Rect(int(bx), int(by), int(bw), int(bh))
+                draw_marked_brick(self.screen, rect, str(b["powerup"]), ticks)
 
         # 3. Render Paddle
         px = float(state.get("paddle_x", (self.width - 84.0) / 2.0))
@@ -242,14 +251,23 @@ class ArkanoidViewer:
         p_sprite = self.sprite_manager.get_paddle_sprite(pw, ph)
         self.screen.blit(p_sprite, (int(round(px)), int(round(py))))
 
-        # 4. Render Ball
-        bx = float(state.get("ball_x", 0.0))
-        by = float(state.get("ball_y", 0.0))
+        # 4. Render falling power-ups, then the balls (a power ball is drawn with its fire)
+        for item in state.get("powerups", []):
+            if item.get("state") == "falling":
+                draw_capsule(self.screen, float(item["x"]), float(item["y"]), str(item["type"]),
+                             POWERUP_WIDTH, POWERUP_HEIGHT, self.small_font)
         br = float(state.get("ball_radius", 6.0))
+        balls = state.get("balls") or [
+            {"x": state.get("ball_x", 0.0), "y": state.get("ball_y", 0.0), "vx": 0.0, "vy": -1.0, "power": False}
+        ]
         b_sprite = self.sprite_manager.get_ball_sprite(br)
-        self.screen.blit(
-            b_sprite, (int(round(bx - br)), int(round(by - br)))
-        )
+        for ball in balls:
+            bx, by = float(ball["x"]), float(ball["y"])
+            if ball.get("power"):
+                vx, vy = float(ball.get("vx", 0.0)), float(ball.get("vy", -1.0))
+                draw_power_ball(self.screen, bx, by, vx, vy, br, ticks)
+            else:
+                self.screen.blit(b_sprite, (int(round(bx - br)), int(round(by - br))))
 
         # 5. Overlays (Game Won / Game Over)
         if state.get("game_won"):

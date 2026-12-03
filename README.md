@@ -23,10 +23,20 @@ Arkanoid variant with JSON maps for training and evaluating AI agents, built on 
      - Variable health/durability (1-hit red, 2-hit blue, 3-hit green, 4-hit yellow).
      - **Indestructible Metal Bricks**: Deflect the ball without taking damage.
      - **Level Progression**: Advances to the next level when all destructible bricks are eliminated, even while metal bricks remain on screen.
-   - Includes 3 pre-built levels:
+   - Includes 6 pre-built levels (the course uses 1-3; `--levels 1-6` plays them all):
      - [`maps/level1.json`](maps/level1.json): Classic assault wall with corner metal anchors.
      - [`maps/level2.json`](maps/level2.json): Diamond pyramid with tiered health bricks and metal bastions.
      - [`maps/level3.json`](maps/level3.json): Iron fortress with metal columns and 4-hit gold bricks.
+     - [`maps/level4.json`](maps/level4.json): Staircase of blue and green bricks over a metal floor with a 3-brick gap (based on the extra map of the first-delivery evaluation).
+     - [`maps/level5.json`](maps/level5.json): Iron gate, a V of hard bricks between metal posts over a metal floor; **power-ups** (below).
+     - [`maps/level6.json`](maps/level6.json): Twin spark, a wider V of mostly green and yellow bricks over a metal floor; **power-ups**.
+
+   **Power-ups** (levels 5 and 6; a map can give one to any non-metal brick with `"powerup": "multiball"` or `"power_ball"`):
+   - The brick shows a gold frame and an icon. When it is destroyed the power-up falls in a straight vertical line (`POWERUP_FALL_SPEED` 140 px/s) and is caught by touching the paddle; if it passes the paddle it is lost. A power-up still falling when a life is lost disappears.
+   - **Multi-ball**: the ball closest to the paddle divides into three (the two new balls leave at +-24 degrees, same speed). All balls play until they fall (no time limit); a life is lost only when every ball has fallen.
+   - **Power ball** (break-through): every ball in play becomes a power ball (fire halo and trail in the viewer) for 30 s of game time (`POWER_BALL_DURATION`); catching another one restarts the time, and losing the life ends it. It destroys any non-metal brick with a single touch, scores the full points and does not bounce off it; it still bounces off the paddle, the walls, the ceiling and metal bricks.
+   - Each of levels 5 and 6 holds exactly one power-up of each type.
+   - State (additive, old agents keep working): `balls` (list of `{x, y, vx, vy, power}`, the first is the main ball also given by `ball_x`, `ball_y`, `ball_vx`, `ball_vy`), `ball_power` (main ball is a power ball), `ball_power_left` (seconds of power ball left) and `powerups` (list of `{id, type, state, x, y, brick}`; `state` is `inside_brick`, `falling`, `consumed` or `lost`; `x, y` is the brick centre or the falling item). Bricks that hold one also carry `"powerup"` in `bricks`.
 
 3. **Frontend Visualizer (`viewer/viewer.py`)**:
    - Pygame-based desktop visualizer connecting via WebSocket.
@@ -103,6 +113,10 @@ Manual agent controls: `A` / Left Arrow = West, `D` / Right Arrow = East, `Q` = 
 | `--share-highscore` | `-S` | off | Persist finished scores to local CSV (`highscores.csv`) and upload `avg_norm_score`. |
 | `--host`, `--port`, `--config` | `-H`, `-p`, `-c` | `0.0.0.0`, `8765`, `config.json` | Network binding and config file path. |
 
+Anti-loop rule: if the ball does not touch the paddle or a breakable brick for `game.stall_time` seconds (`config.json`, default 30, `0` disables), every bounce off a wall, the ceiling or a metal brick is turned by a random angle of at most `game.stall_nudge_deg` degrees (default 2), so no layout can hold the ball in an endless orbit. The angle comes from the game's own generator: seeded games stay reproducible.
+
+Submission check: `python tools/check_submission.py [--run] [--final]` tells whether the repository is ready (student.py in `agents/`, only the libraries of `pyproject.toml`, README with the three student numbers, agent connects). The `check-submission` workflow runs it on the DETI self-hosted runners.
+
 Examples:
 
 ```bash
@@ -115,7 +129,7 @@ python -m server.server -l 3 -t 300                           # level 3 only, 5 
 
 Levels can be specified using a simplified virtual discrete grid `(row, col)` format (e.g. `{"row": 0, "col": 0, "type": "red"}`), omitting redundant pixel coordinates, canvas dimensions, and calculated colors/points.
 
-The level designer utility provides ASCII conversion, validation, and an interactive Pygame editor:
+The level designer utility provides ASCII conversion, validation, and an interactive Pygame editor. In the editor, point at a brick and press `U` (multi-ball) or `P` (power ball) to make it hold that power-up (press again to remove it, another key replaces it; metal bricks cannot hold one; any number per map). A power-up is stored as `"powerup"` in the brick entry and validated by `-v`.
 
 ```bash
 python -m tools.level_designer -g                              # launch visual level designer GUI

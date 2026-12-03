@@ -54,3 +54,16 @@ GAME_MAPS_DIR: str = "maps"
 GAME_HIGHSCORES_FILE: str = "highscores.csv"
 GAME_LEVEL_TIME_LIMIT: float = 400.0
 GAME_LEVEL_SEQUENCE: list[str] = ["level1.json", "level2.json", "level3.json"]
+# Anti-loop: after this many seconds without touching the paddle or a breakable brick, every bounce off a wall,
+# the ceiling or a metal brick is turned by a small random angle, so the ball cannot orbit forever (0 disables)
+GAME_STALL_TIME: float = 30.0
+GAME_STALL_NUDGE_DEG: float = 2.0
+
+# Power-ups (levels 5 and 6): a brick can hold one; it falls straight down when the brick is destroyed
+POWERUP_TYPES: tuple[str, ...] = ("multiball", "power_ball")
+POWERUP_FALL_SPEED: float = 140.0  # px/s
+POWERUP_WIDTH: float = 30.0
+POWERUP_HEIGHT: float = 14.0
+POWER_BALL_DURATION: float = 30.0  # s of game time the power ball lasts
+MULTIBALL_SPREAD_DEG: float = 24.0  # the two new balls leave the split ball at +-this angle
+MAX_BALLS: int = 12

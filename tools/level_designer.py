@@ -17,6 +17,7 @@ from consts import (
     GRID_MARGIN_X,
     GRID_MARGIN_Y,
     GRID_ROWS,
+    POWERUP_TYPES,
 )
 
 CHAR_TO_TYPE: dict[str, str] = {
@@ -177,7 +178,10 @@ def convert_map_to_grid(map_data: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(f"Brick at ({x}, {y}) does not fit a regular grid")
         max_row = max(max_row, r)
         b_type = str(b.get("type", "red"))
-        simplified_bricks.append({"row": r, "col": c, "type": b_type})
+        cell: dict[str, Any] = {"row": r, "col": c, "type": b_type}
+        if b.get("powerup"):
+            cell["powerup"] = b["powerup"]
+        simplified_bricks.append(cell)
 
     return {
         "name": map_data.get("name", "Custom Stage"),
@@ -193,6 +197,35 @@ def convert_map_to_grid(map_data: dict[str, Any]) -> dict[str, Any]:
         "brick_height": b_h,
         "bricks": simplified_bricks,
     }
+
+
+def validate_powerups(map_data: dict[str, Any]) -> list[str]:
+    """Problems with the power-ups of a map: unknown type, on a metal brick, two on one brick position."""
+    problems: list[str] = []
+    seen: set[tuple[Any, Any]] = set()
+    for b in map_data.get("bricks", []):
+        kind = b.get("powerup")
+        if kind is None:
+            continue
+        where = (b["row"], b["col"]) if "row" in b else (b.get("x"), b.get("y"))
+        if kind not in POWERUP_TYPES:
+            problems.append(f"brick {where}: unknown power-up {kind!r}")
+        if b.get("type") == "metal" or b.get("indestructible"):
+            problems.append(f"brick {where}: a metal brick cannot hold a power-up")
+        if where in seen:
+            problems.append(f"brick {where}: duplicated brick")
+        seen.add(where)
+    return problems
+
+
+def validate_grid(map_data: dict[str, Any]) -> list[str]:
+    """Bricks outside the designer grid (GRID_ROWS x GRID_COLS)."""
+    grid_map = convert_map_to_grid(map_data)
+    return [
+        f"brick ({b['row']}, {b['col']}): outside the {GRID_ROWS} x {GRID_COLS} grid"
+        for b in grid_map["bricks"]
+        if not (0 <= b["row"] < GRID_ROWS and 0 <= b["col"] < GRID_COLS)
+    ]
 
 
 def validate_map_winnable(map_data_or_path: dict[str, Any] | str) -> list[tuple[float, float]]:
@@ -248,11 +281,40 @@ def validate_map_winnable(map_data_or_path: dict[str, Any] | str) -> list[tuple[
     return [(float(b["x"]), float(b["y"])) for b in live if not b.get("indestructible", False)]
 
 
+def cells_to_bricks(cells: list[list[str | None]], holds: dict[tuple[int, int], str]) -> list[dict[str, Any]]:
+    """Grid cells of the editor as brick dictionaries (row, col, type and, when it holds one, the power-up)."""
+    bricks: list[dict[str, Any]] = []
+    for r, line in enumerate(cells):
+        for c, kind in enumerate(line):
+            if kind:
+                cell: dict[str, Any] = {"row": r, "col": c, "type": kind}
+                if (r, c) in holds:
+                    cell["powerup"] = holds[(r, c)]
+                bricks.append(cell)
+    return bricks
+
+
+def toggle_powerup(
+    cells: list[list[str | None]], holds: dict[tuple[int, int], str], cell: tuple[int, int] | None, kind: str
+) -> tuple[str, tuple[int, int, int]]:
+    """Toggle `kind` on the brick `cell` (none -> kind -> none, another kind replaces it); returns a status line."""
+    if cell is None or cells[cell[0]][cell[1]] is None:
+        return "Point at a brick first, then press U (multi-ball) or P (power ball)", (235, 203, 139)
+    if cells[cell[0]][cell[1]] == "metal":
+        return "A metal brick cannot hold a power-up", (191, 97, 106)
+    if holds.get(cell) == kind:
+        del holds[cell]
+        return f"Removed the {kind} from brick {cell}", (216, 222, 233)
+    holds[cell] = kind
+    return f"Brick {cell} now holds a {kind}", (163, 190, 140)
+
+
 def run_gui(output_path: str = "maps/custom_level.json", initial_map: str | None = None) -> None:
     """Launch interactive Pygame level designer GUI."""
     import pygame
 
     from server.config import load_map_file
+    from viewer.powerups import draw_marked_brick
 
     pygame.init()
     screen_w, screen_h = 600, 800
@@ -263,13 +325,14 @@ def run_gui(output_path: str = "maps/custom_level.json", initial_map: str | None
     big_font = pygame.font.SysFont("monospace", 16, bold=True)
 
     cols = GRID_COLS
-    rows = 12
+    rows = GRID_ROWS
     margin_x, margin_y, gap_x, gap_y = GRID_MARGIN_X, GRID_MARGIN_Y, GRID_GAP_X, GRID_GAP_Y
     b_w = BRICK_WIDTH
     b_h = BRICK_HEIGHT
 
     # Grid storage: [row][col] -> brick_type or None
     grid_cells: list[list[str | None]] = [[None for _ in range(cols)] for _ in range(rows)]
+    holds: dict[tuple[int, int], str] = {}  # (row, col) -> power-up kind held by that brick
     level_name = "Custom Level"
 
     if initial_map and os.path.exists(initial_map):
@@ -278,16 +341,21 @@ def run_gui(output_path: str = "maps/custom_level.json", initial_map: str | None
         b_w, b_h = float(data["brick_width"]), float(data["brick_height"])
         g = data["grid"]
         margin_x, margin_y, gap_x, gap_y = g["margin_x"], g["margin_y"], g["gap_x"], g["gap_y"]
-        rows = max(rows, int(g["rows"]))
+        too_deep = validate_grid(data)
+        if too_deep:
+            pygame.quit()
+            raise ValueError(f"{initial_map}: " + "; ".join(too_deep))
         grid_cells = [[None for _ in range(cols)] for _ in range(rows)]
         for b in data["bricks"]:
             if 0 <= b["row"] < rows and 0 <= b["col"] < cols:
                 grid_cells[b["row"]][b["col"]] = b["type"]
+                if b.get("powerup") in POWERUP_TYPES:
+                    holds[(b["row"], b["col"])] = b["powerup"]
 
     palette = ["red", "blue", "green", "yellow", "metal", None]
     palette_labels = ["1:Red", "2:Blue", "3:Green", "4:Yellow", "M:Metal", "0:Clear"]
     selected_tool = "red"
-    status_msg = "Controls: 1-4/M tool | Left click/drag to paint | S: Save | R: Check | Q: Quit"
+    status_msg = "1-4/M tool | click/drag paint | U/P over a brick: multi-ball/power ball | S save | R check | Q quit"
     status_color = (216, 222, 233)
 
     painting = False
@@ -313,14 +381,16 @@ def run_gui(output_path: str = "maps/custom_level.json", initial_map: str | None
                     selected_tool = "metal"
                 elif event.key in (pygame.K_0, pygame.K_SPACE, pygame.K_DELETE):
                     selected_tool = None
+                elif event.key in (pygame.K_u, pygame.K_p):
+                    kind = "multiball" if event.key == pygame.K_u else "power_ball"
+                    mx, my = pygame.mouse.get_pos()
+                    cell = next(((r, c) for r in range(rows) for c in range(cols)
+                                 if margin_x + c * (b_w + gap_x) <= mx <= margin_x + c * (b_w + gap_x) + b_w
+                                 and margin_y + r * (b_h + gap_y) <= my <= margin_y + r * (b_h + gap_y) + b_h), None)
+                    status_msg, status_color = toggle_powerup(grid_cells, holds, cell, kind)
                 elif event.key == pygame.K_s:
                     # Save map
-                    bricks: list[dict[str, Any]] = []
-                    for r in range(rows):
-                        for c in range(cols):
-                            bt = grid_cells[r][c]
-                            if bt:
-                                bricks.append({"row": r, "col": c, "type": bt})
+                    bricks = cells_to_bricks(grid_cells, holds)
                     out_data = {
                         "name": level_name,
                         "grid": {
@@ -343,12 +413,7 @@ def run_gui(output_path: str = "maps/custom_level.json", initial_map: str | None
                 elif event.key == pygame.K_r:
                     # Validate winnability
                     from server.config import load_map_file
-                    bricks_raw = []
-                    for r in range(rows):
-                        for c in range(cols):
-                            bt = grid_cells[r][c]
-                            if bt:
-                                bricks_raw.append({"row": r, "col": c, "type": bt})
+                    bricks_raw = cells_to_bricks(grid_cells, holds)
                     test_map = {
                         "name": level_name,
                         "grid": {"margin_x": margin_x, "margin_y": margin_y, "gap_x": gap_x, "gap_y": gap_y},
@@ -388,6 +453,8 @@ def run_gui(output_path: str = "maps/custom_level.json", initial_map: str | None
                     by = margin_y + r * (b_h + gap_y)
                     if bx <= mx <= bx + b_w and by <= my <= by + b_h:
                         grid_cells[r][c] = None if erasing else selected_tool
+                        if erasing or selected_tool in (None, "metal"):
+                            holds.pop((r, c), None)
 
         # Draw frame
         screen.fill((46, 52, 64))  # nord0 dark background
@@ -422,6 +489,8 @@ def run_gui(output_path: str = "maps/custom_level.json", initial_map: str | None
                 if b_type:
                     pygame.draw.rect(screen, TYPE_COLORS[b_type], rect, border_radius=2)
                     pygame.draw.rect(screen, (236, 239, 244), rect, 1, border_radius=2)
+                    if (r, c) in holds:
+                        draw_marked_brick(screen, rect, holds[(r, c)], pygame.time.get_ticks())
                 else:
                     pygame.draw.rect(screen, (59, 66, 82), rect, 1, border_radius=2)
 
@@ -455,6 +524,13 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.validate and args.input:
+        from server.config import load_map_file
+
+        loaded = load_map_file(args.input)
+        bad = validate_powerups(loaded) + validate_grid(loaded)
+        if bad:
+            print(f"FAILED: {args.input}: " + "; ".join(bad))
+            sys.exit(1)
         unreachable = validate_map_winnable(args.input)
         if unreachable:
             print(f"FAILED: {len(unreachable)} unreachable destructible bricks found in {args.input}: {unreachable}")
